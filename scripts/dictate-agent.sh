@@ -123,9 +123,17 @@ dispatch_to_agent() {
         printf "%s\n" "$text"
         return 0
     elif [[ "$method" == "tmux" ]]; then
+        if ! command -v tmux &>/dev/null; then
+            log_err "tmux unavailable."
+            return 1
+        fi
         local target="${TMUX_TARGET_PANE:-}"
-        if [[ -z "$target" ]] || ! command -v tmux &>/dev/null; then
-            log_err "tmux or TMUX_TARGET_PANE unavailable."
+        if [[ -z "$target" ]]; then
+            target="$(tmux list-panes -a -F '#{pane_id} #{pane_current_command} #{pane_title}' 2>/dev/null \
+                | awk 'tolower($0) ~ /(^|[[:space:]\/])(agy|antigravity)([[:space:]]|$)/ {print $1; exit}')"
+        fi
+        if [[ -z "$target" ]]; then
+            log_err "TMUX_TARGET_PANE is not set and no agy tmux pane was detected."
             return 1
         fi
         printf "%s" "$text" | tmux load-buffer - && tmux paste-buffer -t "$target"
@@ -183,7 +191,7 @@ RAW_TEXT_OVERRIDE=""
 CONTINUOUS_MODE="${CONTINUOUS_MODE:-false}"
 FLAG_RECORD=false
 CUSTOM_AUDIO_SPECIFIED=false
-DISPATCH_METHOD_OVERRIDE="agent"
+DISPATCH_METHOD_OVERRIDE="${DISPATCH_METHOD:-agent}"
 NO_OPTIMIZE=false
 WAKE_WORD_OVERRIDE=""
 WAKE_WORD_FORCED_OFF=false

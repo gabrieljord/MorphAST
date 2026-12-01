@@ -180,15 +180,25 @@ trigger_autopaste() {
     fi
 }
 
+resolve_tmux_target_pane() {
+    if [[ -n "${TMUX_TARGET_PANE:-}" ]]; then
+        echo "$TMUX_TARGET_PANE"
+        return 0
+    fi
+    tmux list-panes -a -F '#{pane_id} #{pane_current_command} #{pane_title}' 2>/dev/null \
+        | awk 'tolower($0) ~ /(^|[[:space:]\/])(agy|antigravity)([[:space:]]|$)/ {print $1; exit}'
+}
+
 dispatch_tmux() {
     local text="$1"
-    local target="${TMUX_TARGET_PANE:-}"
     if ! command -v tmux &>/dev/null; then
         log_warn "tmux not found; cannot dispatch to tmux pane."
         return 1
     fi
+    local target
+    target="$(resolve_tmux_target_pane)"
     if [[ -z "$target" ]]; then
-        log_warn "TMUX_TARGET_PANE is not set; skipping tmux dispatch."
+        log_warn "TMUX_TARGET_PANE is not set and no agy tmux pane was detected; skipping tmux dispatch."
         return 1
     fi
     if printf "%s" "$text" | tmux load-buffer - && tmux paste-buffer -t "$target"; then
