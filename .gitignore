@@ -12,6 +12,11 @@ whisper.cpp/
 *.bin
 *.gguf
 
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
 # OS & Editor files
 .DS_Store
 Thumbs.db
