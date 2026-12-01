@@ -96,6 +96,36 @@ resolve_whisper_bin() {
     echo "$target"
 }
 
+resolve_morphast_bin() {
+    local target="${1:-morphast}"
+    if [[ -n "$target" && -x "$target" ]]; then
+        echo "$target"
+        return 0
+    fi
+    if command -v morphast &>/dev/null; then
+        command -v morphast
+        return 0
+    fi
+    local candidates=(
+        "${REPO_ROOT}/target/release/morphast"
+        "${REPO_ROOT}/target/debug/morphast"
+        "${HOME}/.local/bin/morphast"
+        "/usr/local/bin/morphast"
+    )
+    for c in "${candidates[@]}"; do
+        if [[ -x "$c" ]]; then
+            echo "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+MORPHAST_BIN="$(resolve_morphast_bin "${MORPHAST_BIN_PATH:-}")" || {
+    printf "[dictate_v2] ERROR: 'morphast' binary not found. Run 'cargo build --release' first.\n" >&2
+    exit 1
+}
+
 WHISPER_BIN="$(resolve_whisper_bin "${WHISPER_BIN_PATH:-whisper-cli}")"
 WHISPER_MODEL="${WHISPER_MODEL_PATH:-$HOME/.local/share/whisper.cpp/models/ggml-tiny.en.bin}"
 WHISPER_THREADS="${WHISPER_THREADS:-4}"
@@ -515,29 +545,26 @@ run_dictate_pipeline() {
     fi
 
     # --------------------------------------------------------------------------
-    # Phase 1: Deterministic Encoder (Python AST State-Machine Parser)
+    # Phase 1: Deterministic Encoder (MorphAST State-Machine Parser)
     # --------------------------------------------------------------------------
-    local ENCODER_SCRIPT="${SCRIPT_DIR}/pipeline/encoder.py"
     log_info "Phase 1: Deterministic Encoder -> Parsing speech into JSON AST..."
     local JSON_IR
-    JSON_IR="$(printf "%s" "$RAW_TRANSCRIPT" | python3 "$ENCODER_SCRIPT" --compact 2>/dev/null || echo "{}")"
+    JSON_IR="$(printf "%s" "$RAW_TRANSCRIPT" | "$MORPHAST_BIN" encoder --compact 2>/dev/null || echo "{}")"
     log_info "Generated AST: ${JSON_IR}"
 
     # --------------------------------------------------------------------------
-    # Phase 2: LLM Decoder (Syntax Compiler via Ollama API)
+    # Phase 2: LLM Decoder (Syntax Compiler via MorphAST)
     # --------------------------------------------------------------------------
-    local DECODER_SCRIPT="${SCRIPT_DIR}/pipeline/decoder.py"
     log_info "Phase 2: LLM Decoder -> Compiling AST into .${CLEAN_EXT} source code..."
     local DECODED_CODE
-    DECODED_CODE="$(printf "%s" "$JSON_IR" | python3 "$DECODER_SCRIPT" --ext "$CLEAN_EXT")"
+    DECODED_CODE="$(printf "%s" "$JSON_IR" | "$MORPHAST_BIN" decoder --ext "$CLEAN_EXT")"
 
     # --------------------------------------------------------------------------
     # Phase 3: Subprocess Linter & Validation Loop (up to 2 retries)
     # --------------------------------------------------------------------------
-    local VALIDATOR_SCRIPT="${SCRIPT_DIR}/pipeline/validator.py"
     log_info "Phase 3: Validation Loop -> Verifying code syntax with local linter..."
     local FINAL_CODE
-    FINAL_CODE="$(printf "%s" "$DECODED_CODE" | python3 "$VALIDATOR_SCRIPT" --ext "$CLEAN_EXT" --ir "$JSON_IR")"
+    FINAL_CODE="$(printf "%s" "$DECODED_CODE" | "$MORPHAST_BIN" validator --ext "$CLEAN_EXT" --ir "$JSON_IR")"
 
     # --------------------------------------------------------------------------
     # Phase 4: Emit Validated Source Code to stdout

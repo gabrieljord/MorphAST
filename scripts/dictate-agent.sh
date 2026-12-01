@@ -105,6 +105,17 @@ check_wake_word() {
     return 1
 }
 
+output_responses_from_agent_into_text_file() {
+    local response_text="$1"
+    local log_file="${AGENT_RESPONSE_LOG_FILE:-${TMP_DIR}/dictate_agent.txt}"
+    [[ -z "$response_text" ]] && return 0
+    mkdir -p "$(dirname "$log_file")"
+    {
+        printf "[%s] (agent)\n%s\n\n" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$response_text"
+    } >> "$log_file"
+    log_info "Saved agent response to ${log_file}"
+}
+
 dispatch_to_agent() {
     local text="$1"
     local method="${DISPATCH_METHOD_OVERRIDE:-agent}"
@@ -159,10 +170,15 @@ dispatch_to_agent() {
     read -r -a cmd_parts <<< "$cmd_str"
     local last_arg="${cmd_parts[$((${#cmd_parts[@]} - 1))]}"
     log_info "Dispatching to CLI agent: ${cmd_str}"
+    local agent_output=""
     if [[ "$last_arg" == "-p" || "$last_arg" == "--print" || "$last_arg" == "--prompt" || "$last_arg" == "--message" || "$last_arg" == "-m" ]]; then
-        "${cmd_parts[@]}" "$text"
+        agent_output="$("${cmd_parts[@]}" "$text")"
     else
-        printf "%s" "$text" | "${cmd_parts[@]}"
+        agent_output="$(printf "%s" "$text" | "${cmd_parts[@]}")"
+    fi
+    if [[ -n "$agent_output" ]]; then
+        printf "%s\n" "$agent_output"
+        output_responses_from_agent_into_text_file "$agent_output"
     fi
 }
 

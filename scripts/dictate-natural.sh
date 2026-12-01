@@ -101,6 +101,36 @@ resolve_file() {
     return 1
 }
 
+resolve_morphast_bin() {
+    local target="${1:-morphast}"
+    if [[ -n "$target" && -x "$target" ]]; then
+        echo "$target"
+        return 0
+    fi
+    if command -v morphast &>/dev/null; then
+        command -v morphast
+        return 0
+    fi
+    local candidates=(
+        "${REPO_ROOT}/target/release/morphast"
+        "${REPO_ROOT}/target/debug/morphast"
+        "${HOME}/.local/bin/morphast"
+        "/usr/local/bin/morphast"
+    )
+    for c in "${candidates[@]}"; do
+        if [[ -x "$c" ]]; then
+            echo "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+MORPHAST_BIN="$(resolve_morphast_bin "${MORPHAST_BIN_PATH:-}")" || {
+    printf "[dictate-natural] ERROR: 'morphast' binary not found. Run 'cargo build --release' first.\n" >&2
+    exit 1
+}
+
 WHISPER_BIN="$(resolve_whisper_bin "${WHISPER_BIN_PATH:-whisper-cli}")"
 WHISPER_MODEL="${WHISPER_MODEL_PATH:-$HOME/.local/share/whisper.cpp/models/ggml-tiny.en.bin}"
 WHISPER_THREADS="${WHISPER_THREADS:-4}"
@@ -151,7 +181,10 @@ fi
 OLLAMA_ENDPOINT="${OLLAMA_ENDPOINT%/}"
 
 MODEL_NAME="${LLM_MODEL_NAME:-llama3:8b-instruct-q8_0}"
+LEXICON_MODEL_NAME="${LEXICON_TRANSLATOR_MODEL:-lexicon-translator}"
 TIMEOUT_SEC="${LLM_TIMEOUT_SECONDS:-15}"
+CLI_PROVIDER_OVERRIDE=""
+CLI_MODEL_OVERRIDE=""
 
 # Formatting & Colors (strict output to stderr)
 COLOR_GREEN="\033[1;32m"
@@ -311,12 +344,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --provider)
             export LLM_PROVIDER="$2"
+            CLI_PROVIDER_OVERRIDE="$2"
             shift 2
             ;;
         --model)
             export LLM_MODEL_NAME="$2"
             export AGENT_CLI_MODEL="$2"
             MODEL_NAME="$2"
+            CLI_MODEL_OVERRIDE="$2"
             shift 2
             ;;
         --dispatch)
@@ -459,30 +494,53 @@ run_natural_pipeline() {
     fi
 
     # --------------------------------------------------------------------------
-    # Stage 1: Lexicon Translation via configured LLM provider / CLI agent
+    # Stage 1: Lexicon Translation via baked Ollama Modelfile or fallback LLM
     # --------------------------------------------------------------------------
-    local ACTIVE_PROVIDER="${LLM_PROVIDER:-ollama}"
-    log_info "Translating natural speech to sci-fi triggers via ${ACTIVE_PROVIDER} (${MODEL_NAME})..."
-
-    local RENDERED_SYS_PROMPT="${TMP_DIR}/natural_sys_prompt_$$.txt"
-    if ! jq -rn \
-        --rawfile tmpl "$SYSTEM_PROMPT_FILE" \
-        --rawfile lex "$LEXICON_FILE" \
-        '$tmpl | sub("\\{\\{LEXICON_JSON\\}\\}"; $lex)' > "$RENDERED_SYS_PROMPT" 2>/dev/null; then
-        log_err "Failed to assemble lexicon system prompt using jq."
-        rm -f "$RENDERED_SYS_PROMPT"
-        exit 1
-    fi
-
-    local DECODER_SCRIPT="${SCRIPT_DIR}/pipeline/decoder.py"
+    local ACTIVE_PROVIDER="${CLI_PROVIDER_OVERRIDE:-${LEXICON_TRANSLATOR_PROVIDER:-ollama}}"
+    local ACTIVE_MODEL="${CLI_MODEL_OVERRIDE:-${LEXICON_MODEL_NAME}}"
     local TRANSLATED_RAW=""
     local DECODER_EXIT=0
-    TRANSLATED_RAW="$(
-        printf "%s" "$RAW_TRANSCRIPT" | python3 "$DECODER_SCRIPT" \
-            --raw-prompt \
-            --system-prompt-file "$RENDERED_SYS_PROMPT"
-    )" || DECODER_EXIT=$?
-    rm -f "$RENDERED_SYS_PROMPT"
+
+    # Fast path: use the dedicated local Ollama Modelfile (system prompt + lexicon baked in)
+    if [[ "$ACTIVE_PROVIDER" == "ollama" ]] && command -v curl &>/dev/null; then
+        log_info "Translating natural speech to sci-fi triggers via Ollama (${ACTIVE_MODEL})..."
+        local OLLAMA_PAYLOAD
+        OLLAMA_PAYLOAD="$(jq -nc --arg model "$ACTIVE_MODEL" --arg prompt "$RAW_TRANSCRIPT" \
+            '{model: $model, prompt: $prompt, stream: false}')"
+        local OLLAMA_RESP=""
+        if OLLAMA_RESP="$(curl -sf --max-time "$TIMEOUT_SEC" \
+            -H "Content-Type: application/json" \
+            -d "$OLLAMA_PAYLOAD" \
+            "${OLLAMA_ENDPOINT}/api/generate" 2>/dev/null)"; then
+            TRANSLATED_RAW="$(printf "%s" "$OLLAMA_RESP" | jq -r '.response // empty' 2>/dev/null || true)"
+        else
+            log_warn "Direct Ollama call to '${ACTIVE_MODEL}' failed; falling back to morphast decoder with minified lexicon."
+        fi
+    fi
+
+    # Fallback / non-Ollama path: inject minified word->trigger lexicon (~21 KB vs 205 KB)
+    if [[ -z "$TRANSLATED_RAW" ]]; then
+        log_info "Translating natural speech to sci-fi triggers via ${ACTIVE_PROVIDER} (${CLI_MODEL_OVERRIDE:-${MODEL_NAME}})..."
+        local RENDERED_SYS_PROMPT="${TMP_DIR}/natural_sys_prompt_$$.txt"
+        local MINIFIED_LEX
+        if ! MINIFIED_LEX="$(jq -c 'with_entries(.value = .value.trigger)' "$LEXICON_FILE" 2>/dev/null)" || \
+           ! jq -rn \
+                --rawfile tmpl "$SYSTEM_PROMPT_FILE" \
+                --arg lex "$MINIFIED_LEX" \
+                '$tmpl | sub("\\{\\{LEXICON_JSON\\}\\}"; $lex)' > "$RENDERED_SYS_PROMPT" 2>/dev/null; then
+            log_err "Failed to assemble minified lexicon system prompt using jq."
+            rm -f "$RENDERED_SYS_PROMPT"
+            exit 1
+        fi
+
+        TRANSLATED_RAW="$(
+            printf "%s" "$RAW_TRANSCRIPT" | "$MORPHAST_BIN" decoder \
+                --raw-prompt \
+                --provider "$ACTIVE_PROVIDER" \
+                --system-prompt-file "$RENDERED_SYS_PROMPT"
+        )" || DECODER_EXIT=$?
+        rm -f "$RENDERED_SYS_PROMPT"
+    fi
 
     if [[ $DECODER_EXIT -ne 0 || -z "$TRANSLATED_RAW" ]]; then
         log_err "Lexicon translation failed via provider '${ACTIVE_PROVIDER}'."

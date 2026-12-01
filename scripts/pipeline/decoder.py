@@ -465,7 +465,9 @@ def call_openai_compatible(
         if choices:
             raw_output = ((choices[0].get("message") or {}).get("content")) or ""
             if raw_output:
-                return strip_markdown_fences(raw_output)
+                cleaned = strip_markdown_fences(raw_output)
+                output_responses_from_agent_into_text_file(cleaned, provider_name=provider_name)
+                return cleaned
         print(f"[decoder] WARN: {provider_name} response contained no choices. Utilizing deterministic fallback.", file=sys.stderr)
     except urllib.error.HTTPError as e:
         err_body = ""
@@ -626,6 +628,33 @@ def _build_cli_agent_command(
     return None, None
 
 
+def output_responses_from_agent_into_text_file(
+    response_text: str,
+    provider_name: str = "agy",
+    log_path: Optional[str] = None,
+) -> Optional[str]:
+    """Append an agent response with a UTC timestamp to dictate_agent.txt."""
+    if not response_text:
+        return None
+    target_path = (
+        log_path
+        or os.environ.get("AGENT_RESPONSE_LOG_FILE", "").strip()
+        or os.path.join(os.environ.get("AI_TMP_DIR", "/tmp/ai_dotfiles"), "dictate_agent.txt")
+    )
+    try:
+        from datetime import datetime, timezone
+        parent = os.path.dirname(target_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(target_path, "a", encoding="utf-8") as f:
+            f.write(f"[{ts}] ({provider_name})\n{response_text.rstrip()}\n\n")
+        return target_path
+    except Exception as e:
+        print(f"[decoder] WARN: Failed to write agent response to '{target_path}': {e}", file=sys.stderr)
+        return None
+
+
 def call_cli_agent(
     provider_name: str,
     user_prompt: str,
@@ -665,7 +694,9 @@ def call_cli_agent(
                         continue
                 raw_output = parsed_resp
             if raw_output:
-                return strip_markdown_fences(raw_output)
+                cleaned = strip_markdown_fences(raw_output)
+                output_responses_from_agent_into_text_file(cleaned, provider_name=provider_name)
+                return cleaned
             print(f"[decoder] WARN: CLI agent '{binary}' returned empty output. Utilizing deterministic fallback.", file=sys.stderr)
         else:
             err = (res.stderr or res.stdout or "").strip()

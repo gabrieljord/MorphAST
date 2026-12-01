@@ -242,15 +242,21 @@ else
         if curl -s --max-time 2 http://localhost:11434/api/tags &>/dev/null; then
             if [[ "${FLAG_DRY_RUN}" == "true" ]]; then
                 log_info "[DRY-RUN] Would run: ollama create prompt-optimizer -f config/ollama/Modelfile.prompt-optimizer"
+                log_info "[DRY-RUN] Would run: ollama create lexicon-translator -f config/ollama/Modelfile.lexicon-translator"
             else
                 log_info "Building 'prompt-optimizer' model in Ollama..."
                 ollama create prompt-optimizer -f "${SCRIPT_DIR}/config/ollama/Modelfile.prompt-optimizer"
                 log_success "Ollama model 'prompt-optimizer' registered successfully."
+
+                log_info "Building 'lexicon-translator' model in Ollama..."
+                ollama create lexicon-translator -f "${SCRIPT_DIR}/config/ollama/Modelfile.lexicon-translator"
+                log_success "Ollama model 'lexicon-translator' registered successfully."
             fi
         else
             log_warn "Ollama is installed but the server is not running on localhost:11434."
             log_info "Start Ollama in another terminal via: ${COLOR_CYAN}ollama serve${COLOR_RESET}"
             log_info "Then run: ${COLOR_CYAN}ollama create prompt-optimizer -f ${SCRIPT_DIR}/config/ollama/Modelfile.prompt-optimizer${COLOR_RESET}"
+            log_info "And run:  ${COLOR_CYAN}ollama create lexicon-translator -f ${SCRIPT_DIR}/config/ollama/Modelfile.lexicon-translator${COLOR_RESET}"
         fi
     else
         log_info "Ollama binary not found in PATH. Skipping local model registration."

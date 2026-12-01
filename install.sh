@@ -250,8 +250,9 @@ Quick Start:
   2. Download whisper models or build whisper.cpp:
      ${COLOR_CYAN}${SCRIPT_DIR}/scripts/setup/setup_whisper_cpp.sh${COLOR_RESET}
 
-  3. Import the prompt optimizer into Ollama:
+  3. Import the prompt optimizer & lexicon translator into Ollama:
      ${COLOR_CYAN}ollama create prompt-optimizer -f ${SCRIPT_DIR}/config/ollama/Modelfile.prompt-optimizer${COLOR_RESET}
+     ${COLOR_CYAN}ollama create lexicon-translator -f ${SCRIPT_DIR}/config/ollama/Modelfile.lexicon-translator${COLOR_RESET}
 
   4. Test the pipelines:
      ${COLOR_CYAN}ai-dictate --help${COLOR_RESET}         # Global voice dictation & prompt optimizer
